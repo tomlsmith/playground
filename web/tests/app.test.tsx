@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { StrictMode } from "react";
 import {
   act,
   fireEvent,
@@ -20,10 +21,178 @@ import type {
   PlaygroundEngine,
 } from "../src/contracts";
 import { saveSession, type TomlVersion } from "../src/session";
+import { BrowserWasmEngine } from "../src/wasm-engine";
+import type { EngineRequest, EngineResponse, EngineWorker } from "../src/worker-protocol";
 
 const playgroundStyles = readFileSync("web/src/styles.css", "utf8");
 
 describe("TomlSmith React playground", () => {
+  it("shows the CodeMirror line and raw byte when a saved document contains a lone CR", async () => {
+    const source = "a=1\rb=2";
+    const storage = new MemoryStorage();
+    saveSession(storage, { source, version: "1.1" });
+    render(<App storage={storage} engine={{
+      analyze: async (_source, version) => validAnalysis(source, version),
+      format: async (_source, version) => ({ version, status: "unchanged", text: source, edits: [], diagnostics: [] }),
+    }} />);
+    await screen.findByText("Valid document");
+    const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "TOML source" }))!;
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(2).from } }));
+    expect(document.querySelector(".cursor-readout")?.textContent).toContain("00000004 · LN 2 · COL 1");
+  });
+
+  it("maps persisted CRLF bytes to normalized editor positions without losing Unicode or EOF diagnostics", async () => {
+    const source = 'name="😀"\r\n名字=2\r\n';
+    const storage = new MemoryStorage();
+    saveSession(storage, { source, version: "1.1" });
+    const bytes = new TextEncoder().encode(source).length;
+    const key = byteRangeOf(source, "名字");
+    render(<App storage={storage} engine={{
+      analyze: async (_source, version) => ({
+        ...validAnalysis(source, version),
+        tokens: [{ kind: "key", range: range(key.start, key.end) }],
+        diagnostics: [{ code: "example.eof", severity: "warning", message: "EOF warning", range: { ...range(bytes, bytes), line: 3, column: 1 } }],
+      }),
+      format: async (_source, version) => ({ version, status: "unchanged", text: source, edits: [], diagnostics: [] }),
+    }} />);
+    await screen.findByText("Valid document");
+    const editor = screen.getByRole("textbox", { name: "TOML source" });
+    const view = EditorView.findFromDOM(editor)!;
+    expect(document.querySelector(".preview-editor .cm-token--key")?.textContent).toBe("名字");
+    await userEvent.click(screen.getByRole("button", { name: /^Line 2, byte /u }));
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(2).from);
+    await userEvent.click(screen.getByRole("button", { name: /^Line 3, byte /u }));
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(document.querySelector(".cursor-readout")?.textContent).toContain(bytes.toString(16).toUpperCase().padStart(8, "0"));
+    await userEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+    await userEvent.click(screen.getByRole("button", { name: /^warning diagnostic: example.eof/u }));
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(document.querySelector(".cm-diagnostic-pin--warning")).not.toBeNull();
+  });
+
+  it("keeps an offscreen rail button focused when Escape dismisses its tooltip", async () => {
+    const source = Array.from({ length: 1_000 }, (_, i) => `key_${i}=1\n`).join("");
+    const storage = new MemoryStorage();
+    saveSession(storage, { source, version: "1.1" });
+    render(<App storage={storage} engine={{
+      analyze: async (_source, version) => ({ ...validAnalysis(source, version), diagnostics: [{ code: "example.warning", severity: "warning", message: "First line", range: range(0, 5) }] }),
+      format: async (_source, version) => ({ version, status: "unchanged", text: source, edits: [], diagnostics: [] }),
+    }} />);
+    await screen.findByText("Valid document");
+    const first = screen.getByRole("button", { name: /^Line 1, byte /u });
+    act(() => first.focus());
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "TOML source" }))!;
+    act(() => {
+      view.scrollDOM.scrollTop = 600 * 26;
+      fireEvent.scroll(view.scrollDOM);
+    });
+    fireEvent.keyDown(first, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(first.isConnected).toBe(true);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("recovers from a real worker-transport failure under StrictMode and cleans up on unmount", async () => {
+    const workers: EngineWorker[] = [];
+    const engine = new BrowserWasmEngine(() => {
+      const fail = workers.length === 0;
+      const worker: EngineWorker = {
+        onmessage: null, onerror: null, onmessageerror: null,
+        terminate: vi.fn(),
+        postMessage(request: EngineRequest) {
+          queueMicrotask(() => {
+            const response: EngineResponse = fail
+              ? { id: request.id, error: "worker exploded" }
+              : { id: request.id, result: {
+                analysis: validAnalysis(request.source, request.version),
+                format: { version: request.version, status: "unchanged", text: request.source, edits: [], diagnostics: [] },
+                formatted_analysis: null,
+              } };
+            worker.onmessage?.({ data: response } as MessageEvent<EngineResponse>);
+          });
+        },
+      };
+      workers.push(worker);
+      return worker;
+    });
+    const { unmount } = render(<StrictMode><App engine={engine} storage={new MemoryStorage()} /></StrictMode>);
+    expect((await screen.findByRole("alert")).textContent).toContain("worker exploded");
+    expect(workers[0]?.terminate).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "TOML source" }), { key: "Enter", ctrlKey: true });
+    await screen.findByText("Valid document");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(workers).toHaveLength(2);
+    expect(workers[1]?.terminate).not.toHaveBeenCalled();
+    unmount();
+    expect(workers[1]?.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("mounts tokens on demand and keeps every token reachable in bounded pages", async () => {
+    const source = Array.from({ length: 2_001 }, (_, i) => `key_${i}=1\n`).join("");
+    const storage = new MemoryStorage();
+    saveSession(storage, { source, version: "1.1" });
+    let offset = 0;
+    const tokens = source.trimEnd().split("\n").map((line) => {
+      const key = line.split("=")[0]!;
+      const token = { kind: "key" as const, range: range(offset, offset + key.length) };
+      offset += line.length + 1;
+      return token;
+    });
+    render(<App storage={storage} engine={{
+      analyze: async (_source, version) => ({ ...validAnalysis(source, version), tokens }),
+      format: async (_source, version) => ({ version, status: "unchanged", text: source, edits: [], diagnostics: [] }),
+    }} />);
+    await screen.findByText("Valid document");
+    expect(document.querySelector(".token-ledger table")).toBeNull();
+    expect(document.querySelectorAll(".byte-rail button").length).toBeLessThan(100);
+    const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "TOML source" }))!;
+    act(() => {
+      view.scrollDOM.scrollTop = 1_900 * 26;
+      fireEvent.scroll(view.scrollDOM);
+    });
+    const farLine = await screen.findByRole("button", { name: /^Line 1901, byte /u });
+    await userEvent.click(farLine);
+    expect(view.state.selection.main.head).toBe(source.indexOf("key_1900="));
+    expect(document.querySelectorAll(".byte-rail button").length).toBeLessThan(100);
+    await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
+    expect(document.querySelectorAll(".token-ledger tbody tr").length).toBeLessThanOrEqual(200);
+    const page = screen.getByRole("spinbutton", { name: "Token page" });
+    fireEvent.change(page, { target: { value: "11" } });
+    expect(within(document.querySelector(".token-ledger") as HTMLElement).getByText("key_2000")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Previous tokens" }));
+    expect((page as HTMLInputElement).value).toBe("10");
+    await userEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+    expect(document.querySelector(".token-ledger table")).toBeNull();
+  });
+
+  it("cancels pending engine work on edits and ignores its obsolete completion", async () => {
+    const pending = deferred<AnalysisResult>();
+    const cancelPending = vi.fn();
+    let calls = 0;
+    const engine = {
+      cancelPending,
+      analyze: async (source: string, version: TomlVersion) => {
+        calls += 1;
+        return calls === 1 ? pending.promise : validAnalysis(source, version);
+      },
+      format: async (source: string, version: TomlVersion): Promise<FormatResult> => ({ version, status: "unchanged", text: source, edits: [], diagnostics: [] }),
+    };
+    const { unmount } = render(<App engine={engine} storage={new MemoryStorage()} />);
+    await waitFor(() => expect(calls).toBe(1));
+    const content = screen.getByRole("textbox", { name: "TOML source" });
+    const view = EditorView.findFromDOM(content)!;
+    const previousCancellations = cancelPending.mock.calls.length;
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "fresh=1\n" } }));
+    expect(cancelPending.mock.calls.length).toBeGreaterThan(previousCancellations);
+    await screen.findByText("Valid document");
+    await act(async () => pending.resolve({ ...validAnalysis("obsolete", "1.1"), valid: false }));
+    expect(screen.getByText("Valid document")).toBeTruthy();
+    const beforeUnmount = cancelPending.mock.calls.length;
+    unmount();
+    expect(cancelPending.mock.calls.length).toBeGreaterThan(beforeUnmount);
+  });
+
   it("uses one combined engine operation for an automatic refresh", async () => {
     let combinedCalls = 0;
     let legacyCalls = 0;

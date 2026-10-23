@@ -19,6 +19,7 @@ import {
 
 import type { Diagnostic } from "../contracts";
 import { useI18n } from "../i18n";
+import { SourceIndex } from "../source-index";
 
 export interface CursorPosition {
   byte: number;
@@ -34,8 +35,9 @@ export interface SourceEditorHandle {
 
 interface SourceEditorProps {
   value: string;
+  sourceIndex: SourceIndex;
   diagnostics: readonly Diagnostic[];
-  onChange(value: string): void;
+  onChange(value: string, index: SourceIndex): void;
   onAnalyze(): void;
   onFormat(): void;
   onCursor(position: CursorPosition): void;
@@ -48,6 +50,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
   function SourceEditor(
     {
       value,
+      sourceIndex,
       diagnostics,
       onChange,
       onAnalyze,
@@ -60,6 +63,8 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
     const { messages } = useI18n();
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const indexRef = useRef(sourceIndex);
+    indexRef.current = sourceIndex;
     const accessibilityCompartmentRef = useRef<Compartment | null>(null);
     if (accessibilityCompartmentRef.current === null) {
       accessibilityCompartmentRef.current = new Compartment();
@@ -89,7 +94,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
           if (view === null) {
             return;
           }
-          const position = utf16OffsetFromByte(view.state.doc.toString(), offset);
+          const position = Math.min(indexRef.current.editorOffset(offset), view.state.doc.length);
           view.dispatch({
             selection: EditorSelection.cursor(position),
           });
@@ -100,7 +105,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
           if (view === null) {
             return;
           }
-          const position = utf16OffsetFromByte(view.state.doc.toString(), offset);
+          const position = Math.min(indexRef.current.editorOffset(offset), view.state.doc.length);
           view.dispatch({
             selection: EditorSelection.cursor(position),
           });
@@ -162,10 +167,12 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
                 (transaction) => transaction.annotation(externalUpdate) === true,
               );
               if (update.docChanged && !fromExternal) {
-                onChangeRef.current(update.state.doc.toString());
+                const source = update.state.doc.toString();
+                if (indexRef.current.source !== source) indexRef.current = new SourceIndex(source);
+                onChangeRef.current(source, indexRef.current);
               }
               if (update.docChanged || update.selectionSet) {
-                onCursorRef.current(cursorPosition(update.state));
+                onCursorRef.current(indexRef.current.editorCursor(update.state.selection.main.head));
               }
             }),
           ],
@@ -174,7 +181,7 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       viewRef.current = view;
       const scroll = () => onScrollRef.current(view.scrollDOM.scrollTop);
       view.scrollDOM.addEventListener("scroll", scroll, { passive: true });
-      onCursorRef.current(cursorPosition(view.state));
+      onCursorRef.current(indexRef.current.editorCursor(view.state.selection.main.head));
       return () => {
         view.scrollDOM.removeEventListener("scroll", scroll);
         view.destroy();
@@ -214,10 +221,10 @@ export const SourceEditor = forwardRef<SourceEditorHandle, SourceEditorProps>(
       if (view === null) {
         return;
       }
-      const source = view.state.doc.toString();
+      const index = indexRef.current;
       const marks = diagnostics.flatMap((diagnostic) => {
-        const from = utf16OffsetFromByte(source, diagnostic.range.start);
-        const rawTo = utf16OffsetFromByte(source, diagnostic.range.end);
+        const from = Math.min(index.editorOffset(diagnostic.range.start), view.state.doc.length);
+        const rawTo = index.editorOffset(diagnostic.range.end);
         const to = Math.max(from, Math.min(rawTo, view.state.doc.length));
         if (from === to) {
           return [
@@ -325,23 +332,6 @@ function scrollEditorHorizontally(view: EditorView, position: number): void {
   } else if (cursorLeft > visibleRight) {
     view.scrollDOM.scrollLeft = cursorLeft - viewportWidth + margin;
   }
-}
-
-function cursorPosition(state: EditorState): CursorPosition {
-  const offset = state.selection.main.head;
-  const source = state.doc.toString();
-  const line = state.doc.lineAt(offset);
-  return {
-    byte: new TextEncoder().encode(source.slice(0, offset)).length,
-    line: line.number,
-    column: [...source.slice(line.from, offset)].length + 1,
-  };
-}
-
-function utf16OffsetFromByte(source: string, byteOffset: number): number {
-  const bytes = new TextEncoder().encode(source);
-  const bounded = Math.max(0, Math.min(byteOffset, bytes.length));
-  return new TextDecoder().decode(bytes.slice(0, bounded)).length;
 }
 
 class DiagnosticPin extends WidgetType {

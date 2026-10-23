@@ -6,7 +6,7 @@
 
 **Check and format TOML 1.0 and 1.1 in the browser.**
 
-TomlSmith Playground uses [TomlSmith](https://github.com/tomlsmith/tomlsmith) through WebAssembly. Analysis and formatting run in the current browser tab.
+TomlSmith Playground uses [TomlSmith](https://github.com/tomlsmith/tomlsmith) through WebAssembly. Analysis and formatting run locally in a Web Worker so editing can continue while the engine works. Editing or changing the TOML version cancels obsolete work; an engine failure starts a fresh worker on the next request.
 
 [Open the Playground](https://tomlsmith.github.io/playground/) or run the workbench from a source checkout. This checkout pins TomlSmith core `0.4.0`; Cargo, CI, and deployment obtain that exact release from crates.io using `Cargo.toml` and `Cargo.lock`.
 
@@ -20,6 +20,8 @@ TomlSmith Playground uses [TomlSmith](https://github.com/tomlsmith/tomlsmith) th
 - Start from an included example, then copy, download, or apply the formatted result.
 - Choose an English or Simplified Chinese interface. Source is not uploaded.
 - The masthead shows the exact TomlSmith core crate version beside the WASM runtime status in local and deployed builds.
+
+Large token lists are available in pages of 200, with previous/next controls and a page number for direct navigation. The byte rail renders the visible source lines while keeping diagnostics and byte offsets available for the entire document.
 
 ## Keyboard shortcuts
 

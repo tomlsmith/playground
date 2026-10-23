@@ -1,83 +1,96 @@
-import type {
-  AnalysisResult,
-  FormatResult,
-  PlaygroundEngine,
-  WorkbenchResult,
-} from "./contracts";
+import type { AnalysisResult, FormatResult, PlaygroundEngine, WorkbenchResult } from "./contracts";
 import type { TomlVersion } from "./session";
-import initWasm, {
-  analyze_and_format_toml,
-  analyze_toml,
-  format_toml,
-} from "./generated/tomlsmith_playground.js";
+import type { EngineRequest, EngineResult, EngineWorker } from "./worker-protocol";
 
-interface WasmModule {
-  default(): Promise<unknown>;
-  analyze_toml(source: string, version: string): AnalysisResult;
-  format_toml(source: string, version: string): FormatResult;
-  analyze_and_format_toml(source: string, version: string): WorkbenchResult;
+interface PendingCall {
+  resolve(result: EngineResult): void;
+  reject(error: Error): void;
 }
 
 export class BrowserWasmEngine implements PlaygroundEngine {
-  readonly #loader: () => Promise<WasmModule>;
-  #ready: Promise<WasmModule> | null;
+  readonly #createWorker: () => EngineWorker;
+  readonly #pending = new Map<number, PendingCall>();
+  #worker: EngineWorker | null = null;
+  #nextId = 0;
 
-  constructor(loader: () => Promise<WasmModule> = loadModule) {
-    this.#loader = loader;
-    this.#ready = instantiate(loader);
+  constructor(createWorker: () => EngineWorker = createBrowserWorker) {
+    this.#createWorker = createWorker;
   }
 
-  async analyze(
-    source: string,
-    version: TomlVersion,
-  ): Promise<AnalysisResult> {
-    return this.#call((module) => module.analyze_toml(source, version));
+  analyze(source: string, version: TomlVersion): Promise<AnalysisResult> {
+    return this.#call("analyze", source, version) as Promise<AnalysisResult>;
   }
 
-  async format(source: string, version: TomlVersion): Promise<FormatResult> {
-    return this.#call((module) => module.format_toml(source, version));
+  format(source: string, version: TomlVersion): Promise<FormatResult> {
+    return this.#call("format", source, version) as Promise<FormatResult>;
   }
 
-  async analyzeAndFormat(
-    source: string,
-    version: TomlVersion,
-  ): Promise<WorkbenchResult> {
-    return this.#call((module) =>
-      module.analyze_and_format_toml(source, version),
-    );
+  analyzeAndFormat(source: string, version: TomlVersion): Promise<WorkbenchResult> {
+    return this.#call("analyzeAndFormat", source, version) as Promise<WorkbenchResult>;
   }
 
-  // Run one engine operation; when loading or the call itself fails, drop
-  // the cached instance so the next call re-instantiates the module.
-  async #call<Output>(
-    operation: (module: WasmModule) => Output,
-  ): Promise<Output> {
-    const ready = this.#ready ?? instantiate(this.#loader);
-    this.#ready = ready;
-    try {
-      return operation(await ready);
-    } catch (error: unknown) {
-      if (this.#ready === ready) {
-        this.#ready = null;
+  cancelPending(): void {
+    if (this.#pending.size > 0) this.dispose();
+  }
+
+  // Reusable after disposal so React StrictMode can mount the same service again.
+  dispose(): void {
+    this.#reset(new DOMException("Operation superseded", "AbortError"));
+  }
+
+  #call(operation: EngineRequest["operation"], source: string, version: TomlVersion): Promise<EngineResult> {
+    return new Promise((resolve, reject) => {
+      try {
+        const worker = this.#worker ?? this.#startWorker();
+        const id = ++this.#nextId;
+        this.#pending.set(id, { resolve, reject });
+        worker.postMessage({ id, operation, source, version });
+      } catch (error: unknown) {
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.#reset(failure);
+        reject(failure);
       }
-      throw error;
+    });
+  }
+
+  #startWorker(): EngineWorker {
+    const worker = this.#createWorker();
+    this.#worker = worker;
+    worker.onmessage = ({ data }) => {
+      if (this.#worker !== worker) return;
+      const call = this.#pending.get(data.id);
+      if (call === undefined) return;
+      if ("error" in data) {
+        this.#reset(new Error(data.error));
+      } else {
+        this.#pending.delete(data.id);
+        call.resolve(data.result);
+      }
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      if (this.#worker === worker) this.#reset(new Error(event.message || "WebAssembly worker failed"));
+    };
+    worker.onmessageerror = () => {
+      if (this.#worker === worker) this.#reset(new Error("Could not read WebAssembly worker response"));
+    };
+    return worker;
+  }
+
+  #reset(error: Error): void {
+    const worker = this.#worker;
+    this.#worker = null;
+    if (worker !== null) {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.terminate();
     }
+    for (const call of this.#pending.values()) call.reject(error);
+    this.#pending.clear();
   }
 }
 
-async function instantiate(
-  loader: () => Promise<WasmModule>,
-): Promise<WasmModule> {
-  const module = await loader();
-  await module.default();
-  return module;
-}
-
-async function loadModule(): Promise<WasmModule> {
-  return {
-    default: initWasm as WasmModule["default"],
-    analyze_toml,
-    format_toml,
-    analyze_and_format_toml,
-  };
+function createBrowserWorker(): EngineWorker {
+  return new Worker(new URL("./wasm-worker.ts", import.meta.url), { type: "module" });
 }

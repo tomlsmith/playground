@@ -71,6 +71,8 @@ export interface WorkbenchResult {
 }
 
 export interface PlaygroundEngine {
+  cancelPending?(): void;
+  dispose?(): void;
   analyze(source: string, version: TomlVersion): Promise<AnalysisResult>;
   format(source: string, version: TomlVersion): Promise<FormatResult>;
   analyzeAndFormat?(

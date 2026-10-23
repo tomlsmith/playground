@@ -6,7 +6,7 @@
 
 **在浏览器中检查和格式化 TOML 1.0 与 1.1。**
 
-TomlSmith Playground 通过 WebAssembly 使用 [TomlSmith](https://github.com/tomlsmith/tomlsmith)，分析与格式化都在当前浏览器标签页中运行。
+TomlSmith Playground 通过 WebAssembly 使用 [TomlSmith](https://github.com/tomlsmith/tomlsmith)。分析与格式化在本地 Web Worker 中运行，引擎工作时可以继续编辑。修改源码或 TOML 版本会取消过期任务；引擎失败后，下一次请求会启动新的 Worker。
 
 [打开 Playground](https://tomlsmith.github.io/playground/)，或从源码检出运行工作台。当前源码精确固定 TomlSmith core `0.4.0`；Cargo、CI 与部署会依据 `Cargo.toml` 和 `Cargo.lock` 从 crates.io 获取该版本。
 
@@ -20,6 +20,8 @@ TomlSmith Playground 通过 WebAssembly 使用 [TomlSmith](https://github.com/to
 - 从内置示例开始，并按需复制、下载或应用格式化结果。
 - 界面可选择英文或简体中文，不会上传源码。
 - 本地与已部署构建都会在页首的 WASM 运行状态旁显示精确的 TomlSmith core crate 版本。
+
+较大的词法单元列表按每页 200 项呈现，可以使用上一页、下一页或页码直接跳转。字节栏只渲染当前可见源码行，完整文档的诊断和字节位置仍然可用。
 
 ## 键盘快捷键
 

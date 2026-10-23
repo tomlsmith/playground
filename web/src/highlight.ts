@@ -1,4 +1,5 @@
 import type { Diagnostic, TokenSpan } from "./contracts";
+import { SourceIndex } from "./source-index";
 
 export interface HighlightSegment {
   kind: TokenSpan["kind"] | "plain";
@@ -50,46 +51,33 @@ export function segmentSource(
 export function tokenLexemes(
   source: string,
   tokens: readonly TokenSpan[],
+  index = new SourceIndex(source),
 ): string[] {
-  const bytes = encoder.encode(source);
   return tokens.map((token) => {
-    const start = Math.min(Math.max(token.range.start, 0), bytes.length);
-    const end = Math.max(start, Math.min(token.range.end, bytes.length));
-    return decoder.decode(bytes.subarray(start, end));
+    const start = index.utf16Offset(token.range.start);
+    const end = Math.max(start, index.utf16Offset(token.range.end));
+    return source.slice(start, end);
   });
 }
 
 export function buildByteRail(
   source: string,
   diagnostics: readonly Diagnostic[],
+  index = new SourceIndex(source),
 ): ByteRailMark[] {
-  const encodedLines = source.split("\n").map((line) => encoder.encode(line));
-  const marks: ByteRailMark[] = [];
-  let offset = 0;
-
-  for (const [index, line] of encodedLines.entries()) {
-    const nextOffset = offset + line.length + (index < encodedLines.length - 1 ? 1 : 0);
-    const isFinalLine = index === encodedLines.length - 1;
-    const lineDiagnostics = diagnostics.filter(
-      (diagnostic) =>
-        diagnostic.range.start >= offset &&
-        (diagnostic.range.start < nextOffset ||
-          (isFinalLine && diagnostic.range.start === nextOffset)),
-    );
-    const severity = lineDiagnostics
-      .reduce<Diagnostic["severity"] | null>(
-        (current, diagnostic) =>
-          current === "error" ? current : diagnostic.severity,
-        null,
-      );
-    marks.push({
-      line: index + 1,
-      offset,
-      label: offset.toString(16).toUpperCase().padStart(8, "0"),
-      severity,
-      diagnostics: lineDiagnostics,
-    });
-    offset = nextOffset;
+  const marks = index.lines.map((position, line) => ({
+    line: line + 1,
+    offset: position.byte,
+    label: position.byte.toString(16).toUpperCase().padStart(8, "0"),
+    severity: null as Diagnostic["severity"] | null,
+    diagnostics: [] as Diagnostic[],
+  }));
+  for (const diagnostic of diagnostics) {
+    const offset = diagnostic.range.start;
+    if (offset < 0 || offset > index.byteLength) continue;
+    const mark = marks[index.lineAtByte(offset)]!;
+    mark.diagnostics.push(diagnostic);
+    if (mark.severity !== "error") mark.severity = diagnostic.severity;
   }
   return marks;
 }

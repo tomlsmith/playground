@@ -4,6 +4,25 @@ import { buildByteRail, segmentSource, tokenLexemes } from "../src/highlight";
 import type { Diagnostic, TokenSpan } from "../src/contracts";
 
 describe("UTF-8 result projection", () => {
+  it("assigns dense unsorted diagnostics without scanning them for every line", () => {
+    const lines = 1_000;
+    const source = "x=1\n".repeat(lines);
+    let rangeReads = 0;
+    const diagnostics = Array.from({ length: lines }, (_, index): Diagnostic => ({
+      code: `error.${index}`,
+      severity: "error",
+      message: "example",
+      get range() {
+        rangeReads += 1;
+        return range((lines - index - 1) * 4, (lines - index - 1) * 4 + 1);
+      },
+    }));
+    const marks = buildByteRail(source, diagnostics);
+    expect(marks[0]?.diagnostics[0]?.code).toBe("error.999");
+    expect(marks[999]?.diagnostics[0]?.code).toBe("error.0");
+    expect(rangeReads).toBeLessThan(lines * 30);
+  });
+
   it("projects byte-based tokens onto JavaScript text without splitting Unicode", () => {
     const source = 'naïve = "值"\n';
     const tokens: TokenSpan[] = [

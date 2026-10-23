@@ -553,6 +553,7 @@ a.repository-link:hover {
 }
 
 .byte-rail ol {
+  position: relative;
   margin: 0;
   padding: 14px 0;
   list-style: none;
@@ -560,6 +561,8 @@ a.repository-link:hover {
 }
 
 .byte-rail li {
+  position: absolute;
+  width: 100%;
   height: var(--editor-line-height);
 }
 
@@ -1190,6 +1193,28 @@ a.repository-link:hover {
 .token-ledger table {
   width: 100%;
   border-collapse: collapse;
+}
+
+.token-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.token-pagination input {
+  width: 5em;
+  margin-left: 6px;
+}
+
+.token-pagination button,
+.token-pagination input {
+  padding: 6px;
+  border: 1px solid var(--grid-blue);
+  background: #fbfdff;
+  color: var(--ink);
+  font: inherit;
 }
 
 .token-ledger th,

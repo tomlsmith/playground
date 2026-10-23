@@ -168,7 +168,8 @@ export function usePlayground(
   state: PlaygroundState;
   actions: PlaygroundActions;
 } {
-  const initialSession = useRef(loadSession(services.storage));
+  const initialSession = useRef<PlaygroundSession | null>(null);
+  if (initialSession.current === null) initialSession.current = loadSession(services.storage);
   const [state, dispatch] = useReducer(
     reducer,
     initialSession.current,
@@ -178,6 +179,13 @@ export function usePlayground(
   const requestRef = useRef(0);
   const pendingRef = useRef<PendingOperation | null>(null);
   const now = services.now ?? monotonicNow;
+
+  useEffect(() => () => {
+    requestRef.current += 1;
+    pendingRef.current = null;
+    if (services.engine.dispose) services.engine.dispose();
+    else services.engine.cancelPending?.();
+  }, [services.engine]);
 
   const store = useCallback(
     (session: PlaygroundSession) => {
@@ -197,6 +205,7 @@ export function usePlayground(
         return;
       }
       if (options.request === undefined) {
+        services.engine.cancelPending?.();
         pendingRef.current = {
           request,
           kind: "analyze",
@@ -257,23 +266,25 @@ export function usePlayground(
   const editSource = useCallback(
     (source: string) => {
       requestRef.current += 1;
+      services.engine.cancelPending?.();
       pendingRef.current = null;
       const session = { ...sessionRef.current, source };
       store(session);
       dispatch({ type: "edited", session });
     },
-    [store],
+    [services.engine, store],
   );
 
   const selectVersion = useCallback(
     (version: TomlVersion) => {
       requestRef.current += 1;
+      services.engine.cancelPending?.();
       pendingRef.current = null;
       const session = { ...sessionRef.current, version };
       store(session);
       dispatch({ type: "session", session });
     },
-    [store],
+    [services.engine, store],
   );
 
   const selectExample = useCallback(
@@ -283,12 +294,13 @@ export function usePlayground(
         return;
       }
       requestRef.current += 1;
+      services.engine.cancelPending?.();
       pendingRef.current = null;
       const session = { source: example.source, version: example.version };
       store(session);
       dispatch({ type: "session", session, exampleId: example.id });
     },
-    [store],
+    [services.engine, store],
   );
 
   const reset = useCallback(() => {
@@ -301,6 +313,7 @@ export function usePlayground(
   const format = useCallback(async () => {
     const startedAt = now();
     const request = ++requestRef.current;
+    services.engine.cancelPending?.();
     const session = sessionRef.current;
     let failureKind: ExecutionKind = "format";
     pendingRef.current = {
@@ -382,6 +395,7 @@ export function usePlayground(
   const refreshSession = useCallback(async (session: PlaygroundSession) => {
     const startedAt = now();
     const request = ++requestRef.current;
+    services.engine.cancelPending?.();
     pendingRef.current = {
       request,
       kind: "refresh",

@@ -142,6 +142,10 @@ interface Messages {
   };
   tokenLedger: {
     empty: string;
+    previous: string;
+    next: string;
+    pageLabel: string;
+    pageSummary(start: number, end: number, total: number): string;
     kind: string;
     bytes: string;
     lexeme: string;
@@ -266,6 +270,10 @@ const EN_MESSAGES: Messages = {
   },
   tokenLedger: {
     empty: "No classified tokens yet.",
+    previous: "Previous tokens",
+    next: "Next tokens",
+    pageLabel: "Token page",
+    pageSummary: (start, end, total) => `Tokens ${start}–${end} of ${total}`,
     kind: "Kind",
     bytes: "Bytes",
     lexeme: "Lexeme",
@@ -453,6 +461,10 @@ const ZH_HANS_MESSAGES: Messages = {
   },
   tokenLedger: {
     empty: "尚无已分类的词法单元。",
+    previous: "上一页词法单元",
+    next: "下一页词法单元",
+    pageLabel: "词法单元页码",
+    pageSummary: (start, end, total) => `第 ${start}–${end} 项，共 ${total} 个词法单元`,
     kind: "类型",
     bytes: "字节范围",
     lexeme: "词素",

@@ -3,9 +3,11 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Diagnostic } from "../contracts";
 import { buildByteRail } from "../highlight";
 import { useI18n } from "../i18n";
+import type { SourceIndex } from "../source-index";
 
 interface ByteRailProps {
   source: string;
+  sourceIndex: SourceIndex;
   diagnostics: readonly Diagnostic[];
   scrollTop: number;
   onSelect(offset: number): void;
@@ -13,6 +15,7 @@ interface ByteRailProps {
 
 export function ByteRail({
   source,
+  sourceIndex,
   diagnostics,
   scrollTop,
   onSelect,
@@ -24,12 +27,45 @@ export function ByteRail({
   const tooltipRefs = useRef(new Map<number, HTMLDivElement>());
   const [hoveredOffset, setHoveredOffset] = useState<number | null>(null);
   const [focusedOffset, setFocusedOffset] = useState<number | null>(null);
+  const [dismissedOffset, setDismissedOffset] = useState<number | null>(null);
   const [tooltipTop, setTooltipTop] = useState(8);
+  const [viewport, setViewport] = useState({ height: 520, lineHeight: 26, padding: 14 });
   const marks = useMemo(
-    () => buildByteRail(source, diagnostics),
-    [source, diagnostics],
+    () => buildByteRail(source, diagnostics, sourceIndex),
+    [source, diagnostics, sourceIndex],
   );
-  const activeOffset = hoveredOffset ?? focusedOffset;
+  const candidateOffset = hoveredOffset ?? focusedOffset;
+  const activeOffset = candidateOffset === dismissedOffset ? null : candidateOffset;
+  const visibleMarks = useMemo(() => {
+    const start = Math.min(marks.length - 1, Math.max(0, Math.floor((scrollTop - viewport.padding) / viewport.lineHeight) - 3));
+    const end = Math.min(marks.length, start + Math.ceil(viewport.height / viewport.lineHeight) + 7);
+    const visible = marks.slice(start, end);
+    // A focused row remains mounted while scrolling, preserving keyboard focus.
+    if (focusedOffset !== null) {
+      const focused = marks[sourceIndex.lineAtByte(focusedOffset)];
+      if (focused?.offset === focusedOffset && !visible.includes(focused)) visible.push(focused);
+    }
+    return visible.sort((left, right) => left.line - right.line);
+  }, [marks, scrollTop, viewport, focusedOffset, sourceIndex]);
+
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    if (layer === null) return;
+    const measure = () => {
+      const stage = layer.closest(".editor-stage") ?? layer;
+      const list = layer.querySelector("ol");
+      const next = {
+        height: layer.clientHeight || 520,
+        lineHeight: Number.parseFloat(getComputedStyle(stage).getPropertyValue("--editor-line-height")) || 26,
+        padding: list === null ? 14 : Number.parseFloat(getComputedStyle(list).paddingTop) || 14,
+      };
+      setViewport((current) => current.height === next.height && current.lineHeight === next.lineHeight && current.padding === next.padding ? current : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(layer);
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     if (activeOffset === null) {
@@ -66,8 +102,8 @@ export function ByteRail({
       ref={layerRef}
     >
       <aside className="byte-rail" aria-label={messages.byteRail.label}>
-        <ol style={{ transform: `translateY(${-scrollTop}px)` }}>
-          {marks.map((mark) => {
+        <ol style={{ height: marks.length * viewport.lineHeight, transform: `translateY(${-scrollTop}px)` }}>
+          {visibleMarks.map((mark) => {
             const tooltipId = byteRailTooltipId(
               tooltipPrefix,
               mark.line,
@@ -76,6 +112,9 @@ export function ByteRail({
             const hasDiagnostics = mark.diagnostics.length > 0;
             return (
               <li
+                aria-posinset={mark.line}
+                aria-setsize={marks.length}
+                style={{ top: viewport.padding + (mark.line - 1) * viewport.lineHeight }}
                 className={
                   mark.severity === null
                     ? undefined
@@ -102,19 +141,19 @@ export function ByteRail({
                   onBlur={() => setFocusedOffset(null)}
                   onClick={() => onSelect(mark.offset)}
                   onFocus={() => {
-                    if (hasDiagnostics) {
-                      setFocusedOffset(mark.offset);
-                    }
+                    setFocusedOffset(mark.offset);
+                    setDismissedOffset(null);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Escape" && hasDiagnostics) {
                       event.preventDefault();
-                      setFocusedOffset(null);
+                      setDismissedOffset(mark.offset);
                       setHoveredOffset(null);
                     }
                   }}
                   onMouseEnter={() => {
                     setHoveredOffset(hasDiagnostics ? mark.offset : null);
+                    setDismissedOffset(null);
                   }}
                 >
                   <span>{mark.label}</span>
@@ -134,7 +173,7 @@ export function ByteRail({
           })}
         </ol>
       </aside>
-      {marks.map((mark) => {
+      {visibleMarks.map((mark) => {
         if (mark.diagnostics.length === 0) {
           return null;
         }
@@ -161,7 +200,7 @@ export function ByteRail({
             role="tooltip"
             style={visible ? { top: `${tooltipTop}px` } : undefined}
           >
-            <ul>
+            {visible ? <ul>
               {mark.diagnostics.map((diagnostic, index) => (
                 <li
                   key={`${diagnostic.code}:${diagnostic.range.start}:${index}`}
@@ -178,7 +217,7 @@ export function ByteRail({
                   <small>{messages.diagnostics.location(diagnostic)}</small>
                 </li>
               ))}
-            </ul>
+            </ul> : null}
           </div>
         );
       })}

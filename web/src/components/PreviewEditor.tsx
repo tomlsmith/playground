@@ -6,6 +6,7 @@ import { minimalSetup } from "codemirror";
 import { useLayoutEffect, useRef } from "react";
 
 import type { TokenSpan } from "../contracts";
+import { SourceIndex } from "../source-index";
 
 interface PreviewEditorProps {
   value: string;
@@ -115,10 +116,10 @@ function tokenDecorationExtension(
   source: string,
   tokens: readonly TokenSpan[],
 ) {
-  const byteMap = new ByteToUtf16Map(source);
+  const byteMap = new SourceIndex(source);
   const marks = tokens.flatMap((token) => {
-    const from = byteMap.position(token.range.start);
-    const to = byteMap.position(token.range.end);
+    const from = byteMap.editorOffset(token.range.start);
+    const to = byteMap.editorOffset(token.range.end);
     if (from >= to) {
       return [];
     }
@@ -130,55 +131,4 @@ function tokenDecorationExtension(
     ];
   });
   return EditorView.decorations.of(Decoration.set(marks, true));
-}
-
-class ByteToUtf16Map {
-  private readonly boundaries: Array<{ byte: number; utf16: number }> = [
-    { byte: 0, utf16: 0 },
-  ];
-
-  constructor(source: string) {
-    let byte = 0;
-    let utf16 = 0;
-    for (const character of source) {
-      byte += utf8Width(character.codePointAt(0) ?? 0);
-      utf16 += character.length;
-      this.boundaries.push({ byte, utf16 });
-    }
-  }
-
-  position(byteOffset: number): number {
-    const bounded = Math.max(0, byteOffset);
-    let low = 0;
-    let high = this.boundaries.length - 1;
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      const boundary = this.boundaries[middle];
-      if (boundary === undefined) {
-        break;
-      }
-      if (boundary.byte === bounded) {
-        return boundary.utf16;
-      }
-      if (boundary.byte < bounded) {
-        low = middle + 1;
-      } else {
-        high = middle - 1;
-      }
-    }
-    return this.boundaries[Math.max(0, high)]?.utf16 ?? 0;
-  }
-}
-
-function utf8Width(codePoint: number): number {
-  if (codePoint <= 0x7f) {
-    return 1;
-  }
-  if (codePoint <= 0x7ff) {
-    return 2;
-  }
-  if (codePoint <= 0xffff) {
-    return 3;
-  }
-  return 4;
 }

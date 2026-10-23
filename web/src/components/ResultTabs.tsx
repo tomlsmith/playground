@@ -144,7 +144,7 @@ export function ResultTabs({
           tabIndex={0}
           hidden={selected !== "diagnostics"}
         >
-          <Diagnostics diagnostics={diagnostics} onSelect={onDiagnostic} />
+          {selected === "diagnostics" ? <Diagnostics diagnostics={diagnostics} onSelect={onDiagnostic} /> : null}
         </div>
         <div
           id="tokens-view"
@@ -154,7 +154,7 @@ export function ResultTabs({
           tabIndex={0}
           hidden={selected !== "tokens"}
         >
-          <TokenLedger source={tokensSource} tokens={tokens} />
+          {selected === "tokens" ? <TokenLedger source={tokensSource} tokens={tokens} /> : null}
         </div>
         {busy ? (
           <div className="loading-state" role="status">

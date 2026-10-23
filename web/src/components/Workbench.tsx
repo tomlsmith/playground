@@ -6,6 +6,7 @@ import type {
   PlaygroundState,
 } from "../hooks/usePlayground";
 import { useI18n } from "../i18n";
+import { SourceIndex } from "../source-index";
 import { ByteRail } from "./ByteRail";
 import { ResultTabs } from "./ResultTabs";
 import { Stats } from "./Stats";
@@ -23,6 +24,11 @@ interface WorkbenchProps {
 export function Workbench({ state, actions }: WorkbenchProps) {
   const { messages } = useI18n();
   const editorRef = useRef<SourceEditorHandle | null>(null);
+  const indexRef = useRef<SourceIndex | null>(null);
+  if (indexRef.current?.source !== state.session.source) {
+    indexRef.current = new SourceIndex(state.session.source);
+  }
+  const sourceIndex = indexRef.current;
   const [scrollTop, setScrollTop] = useState(0);
   const [cursor, setCursor] = useState<CursorPosition>({
     byte: 0,
@@ -52,6 +58,7 @@ export function Workbench({ state, actions }: WorkbenchProps) {
         <div className="editor-stage">
           <ByteRail
             source={state.session.source}
+            sourceIndex={sourceIndex}
             diagnostics={state.diagnostics}
             scrollTop={scrollTop}
             onSelect={(offset) => editorRef.current?.selectByteOffset(offset)}
@@ -59,8 +66,12 @@ export function Workbench({ state, actions }: WorkbenchProps) {
           <SourceEditor
             ref={editorRef}
             value={state.session.source}
+            sourceIndex={sourceIndex}
             diagnostics={state.diagnostics}
-            onChange={actions.editSource}
+            onChange={(source, index) => {
+              indexRef.current = index;
+              actions.editSource(source);
+            }}
             onAnalyze={() => void actions.analyze()}
             onFormat={() => void actions.format()}
             onCursor={setCursor}

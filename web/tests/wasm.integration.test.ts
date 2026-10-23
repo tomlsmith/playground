@@ -18,6 +18,38 @@ beforeAll(async () => {
 });
 
 describe("generated TomlSmith WebAssembly module", () => {
+  it("keeps long-line analysis growth bounded and Unicode coordinates exact", () => {
+    const source = (count: number) =>
+      `items = [${Array.from({ length: count }, () => '"😀é值"').join(", ")}]\n`;
+    const small = source(4_000);
+    const large = source(16_000);
+    const duration = (text: string) => {
+      const samples = Array.from({ length: 3 }, () => {
+        const start = performance.now();
+        const result = analyze_toml(text, "1.1");
+        expect(result.valid).toBe(true);
+        return performance.now() - start;
+      });
+      return samples.sort((a, b) => a - b)[1]!;
+    };
+    analyze_toml(small, "1.1");
+    const smallMs = duration(small);
+    const largeMs = duration(large);
+    // Four times the text must not incur the quadratic long-line prefix scans.
+    expect(largeMs).toBeLessThan(smallMs * 8 + 20);
+    const result = analyze_toml(large, "1.1");
+    const bytes = new TextEncoder().encode(large);
+    for (const token of result.tokens.filter((_: unknown, i: number) => i % 997 === 0)) {
+      for (const [offset, column] of [
+        [token.range.start, token.range.column],
+        [token.range.end, token.range.end_column],
+      ]) {
+        const prefix = new TextDecoder().decode(bytes.subarray(0, offset));
+        expect(column).toBe([...prefix].length + 1);
+      }
+    }
+  });
+
   it("analyzes TOML 1.0 through the generated browser glue", () => {
     const result = analyze_toml("name = \"playground\"\n", "1.0");
 

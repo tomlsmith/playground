@@ -329,22 +329,40 @@ fn source_range(source: &str, line_map: &LineMap, start: u32, end: u32) -> Sourc
     }
 }
 
-/// Byte offsets of every line start, built once per call in O(n) so each
-/// offset-to-coordinate lookup costs a binary search plus one line scan.
+/// Line starts and sparse Unicode checkpoints built in one source traversal.
+/// Each coordinate lookup scans at most 128 scalars, including on very long lines.
 #[derive(Debug)]
 struct LineMap {
-    line_starts: Vec<usize>,
+    line_starts: Vec<SourcePosition>,
+    checkpoints: Vec<SourcePosition>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SourcePosition {
+    byte: usize,
+    scalar: usize,
 }
 
 impl LineMap {
     fn new(source: &str) -> Self {
-        let mut line_starts = vec![0];
-        for (index, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                line_starts.push(index + 1);
+        let origin = SourcePosition { byte: 0, scalar: 0 };
+        let mut line_starts = vec![origin];
+        let mut checkpoints = vec![origin];
+        for (scalar, (byte, character)) in source.char_indices().enumerate() {
+            if scalar > 0 && scalar % 128 == 0 {
+                checkpoints.push(SourcePosition { byte, scalar });
+            }
+            if character == '\n' {
+                line_starts.push(SourcePosition {
+                    byte: byte + 1,
+                    scalar: scalar + 1,
+                });
             }
         }
-        Self { line_starts }
+        Self {
+            line_starts,
+            checkpoints,
+        }
     }
 
     fn line_count(&self) -> usize {
@@ -357,11 +375,16 @@ impl LineMap {
         while !source.is_char_boundary(bounded) {
             bounded -= 1;
         }
-        let line = self.line_starts.partition_point(|start| *start <= bounded);
+        let line = self
+            .line_starts
+            .partition_point(|start| start.byte <= bounded);
         let line_start = self.line_starts[line - 1];
+        let checkpoint =
+            self.checkpoints[self.checkpoints.partition_point(|at| at.byte <= bounded) - 1];
+        let scalar = checkpoint.scalar + source[checkpoint.byte..bounded].chars().count();
         (
             u32::try_from(line).unwrap_or(u32::MAX),
-            u32::try_from(source[line_start..bounded].chars().count() + 1).unwrap_or(u32::MAX),
+            u32::try_from(scalar - line_start.scalar + 1).unwrap_or(u32::MAX),
         )
     }
 }

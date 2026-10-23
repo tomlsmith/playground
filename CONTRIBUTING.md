@@ -28,6 +28,8 @@ CI and deployment use `cargo --locked`, so they build the exact crates.io packag
 - Mock only the generated WebAssembly boundary in React interaction tests. Keep at least one integration test loading the real generated module.
 - Keep the CodeMirror `EditorView` lifecycle inside `SourceEditor`; use transactions, callback refs, and extension compartments instead of rebuilding it during React renders.
 - Keep the WebAssembly exports limited to structured `analyze` and `format` operations.
+- Run the generated WebAssembly module only in `wasm-worker.ts` in the browser. The worker transport owns cancellation, termination and recovery; the React workbench still receives an injectable `PlaygroundEngine`. Verify worker failures and stale responses with Vitest and retain the real generated-module integration suite.
+- Reuse sparse source-position indexes for byte/UTF-16/scalar conversions. Long lines and dense diagnostics must not introduce repeated full-prefix scans. Keep token tables bounded and the byte rail limited to visible lines without discarding source data or diagnostics.
 - Preserve exact UTF-8 byte offsets across Rust and TypeScript. Human-facing columns use Unicode scalar values.
 - Make every interaction keyboard accessible and retain `prefers-reduced-motion` behavior.
 - Keep all controllable interface copy and ARIA names in the typed dictionary at `web/src/i18n.tsx`; update English and Simplified Chinese together.
